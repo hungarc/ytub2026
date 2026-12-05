@@ -1,0 +1,67 @@
+name: Build BB10 BAR from APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'Tên ứng dụng hiển thị trên màn hình BB10'
+        required: true
+        default: 'YouTube'
+      package_suffix:
+        description: 'Hậu tố tránh trùng ID (để trống nếu giữ nguyên)'
+        required: false
+        default: 'v2'
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tải mã nguồn từ repo
+        uses: actions/checkout@v4
+
+      - name: Cài đặt Java & Công cụ xử lý ảnh
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-jdk imagemagick unzip zip
+
+      - name: Tải bộ công cụ apk2bar chuẩn từ GitHub
+        run: |
+          git clone https://github.com tools/apk2bar
+
+      - name: Đóng gói & Đổi Icon chuẩn QNX
+        run: |
+          mkdir -p output temp_bar
+          APK_FILE=$(ls *.apk | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "Lỗi: Không tìm thấy file .apk nào trong thư mục gốc!"
+            exit 1
+          fi
+
+          chmod +x tools/apk2bar/apk2bar
+          ./tools/apk2bar/apk2bar "$APK_FILE" output/
+
+          BAR_FILE=$(ls output/*.bar | head -n 1)
+          unzip -q "$BAR_FILE" -d temp_bar
+
+          if [ -f "custom_icon.png" ]; then
+            convert custom_icon.png -resize 114x114! PNG32:temp_bar/icon.png
+            sed -i 's/Entry-Point-Icon:.*/Entry-Point-Icon: icon.png/' temp_bar/META-INF/MANIFEST.MF
+          fi
+
+          sed -i "s/Application-Name:.*/Application-Name: ${{ github.event.inputs.app_name }}/" temp_bar/META-INF/MANIFEST.MF
+          sed -i "s/Entry-Point-Name:.*/Entry-Point-Name: ${{ github.event.inputs.app_name }}/" temp_bar/META-INF/MANIFEST.MF
+
+          if [ -n "${{ github.event.inputs.package_suffix }}" ]; then
+            sed -i "s/\(Package-Id: .*\)/\1.${{ github.event.inputs.package_suffix }}/" temp_bar/META-INF/MANIFEST.MF
+            sed -i "s/\(Application-Id: .*\)/\1.${{ github.event.inputs.package_suffix }}/" temp_bar/META-INF/MANIFEST.MF
+          fi
+
+          rm -f "$BAR_FILE"
+          cd temp_bar
+          zip -q -r -0 "../output/${{ github.event.inputs.app_name }}.bar" .
+
+      - name: Xuất file .BAR hoàn chỉnh
+        uses: actions/upload-artifact@v4
+        with:
+          name: BB10-BAR-Package
+          path: output/*.bar
